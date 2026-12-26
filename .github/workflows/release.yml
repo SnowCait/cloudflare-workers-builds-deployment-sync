@@ -37,42 +37,29 @@ jobs:
           ref: main
           fetch-depth: 0
 
+      - name: Determine version
+        id: version
+        uses: reecetech/version-increment@2026.8.4
+        with:
+          increment: ${{ inputs.version }}
+
       - name: Update README and create release
         env:
           GH_TOKEN: ${{ github.token }}
-          INCREMENT: ${{ inputs.version }}
+          LATEST: ${{ steps.version.outputs.current-v-version }}
+          VERSION: ${{ steps.version.outputs.v-version }}
         run: |
           set -euo pipefail
 
-          latest=$(git tag --list 'v*' | { grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' || true; } | sort -V | tail -n 1)
-          if [[ -z "$latest" ]]; then
-            echo '::error::No version tag found.'
+          if ! git merge-base --is-ancestor "$LATEST" HEAD; then
+            echo "::error::$LATEST is not an ancestor of main. Inspect the release history."
             exit 1
           fi
-          if ! git merge-base --is-ancestor "$latest" HEAD; then
-            echo "::error::$latest is not an ancestor of main. Inspect the release history."
-            exit 1
-          fi
-          if [[ "$(git rev-parse "$latest^{commit}")" == "$(git rev-parse HEAD)" ]]; then
+          if [[ "$(git rev-parse "$LATEST^{commit}")" == "$(git rev-parse HEAD)" ]]; then
             echo '::error::There are no commits since the latest version tag.'
             exit 1
           fi
 
-          IFS=. read -r major minor patch <<< "${latest#v}"
-          case "$INCREMENT" in
-            patch) ((patch += 1)) ;;
-            minor) ((minor += 1)); patch=0 ;;
-            major) ((major += 1)); minor=0; patch=0 ;;
-            *) echo '::error::Invalid version increment.'; exit 1 ;;
-          esac
-          version="v$major.$minor.$patch"
-          existing_tag=$(git ls-remote --tags origin "refs/tags/$version")
-          if [[ -n "$existing_tag" ]]; then
-            echo "::error::Tag $version already exists."
-            exit 1
-          fi
-
-          export VERSION="$version"
           perl -i -pe 's{(snow-actions/cloudflare-workers-builds-deployment-sync\@)v[0-9]+\.[0-9]+\.[0-9]+(?![0-9A-Za-z.+-])}{$1$ENV{VERSION}}g' README.md
           if git diff --quiet -- README.md; then
             echo '::error::No README version references were updated. Inspect any previous failed release before retrying.'
@@ -82,9 +69,9 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add README.md
-          git commit -m "Update README for $version"
+          git commit -m "Update README for $VERSION"
           git push origin HEAD:refs/heads/main
 
-          git tag "$version"
-          git push origin "refs/tags/$version"
-          gh release create "$version" --verify-tag --generate-notes --title "$version"
+          git tag "$VERSION"
+          git push origin "refs/tags/$VERSION"
+          gh release create "$VERSION" --verify-tag --generate-notes --title "$VERSION"
